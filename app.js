@@ -1,1 +1,237 @@
-(()=>{const $=x=>document.getElementById(x),fallback={speed:14,direction:215};let wind=fallback,selected=null;const virtual=new Set,marks={},rings={},w={distance:35,population:25,wind:20,vulnerability:20};const map=L.map('map').setView(MAP_CENTER,DEFAULT_ZOOM),dark=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap © CARTO',subdomains:'abcd'}),sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{attribution:'Tiles © Esri'});dark.addTo(map);L.control.layers({'CartoDB Dark Matter':dark,'Esri World Imagery':sat}).addTo(map);const icon=c=>L.divIcon({className:'',html:'<i class="marker '+c+'"></i>',iconSize:[15,15],iconAnchor:[7,7]});EXISTING_STATIONS.forEach(s=>{L.marker([s.lat,s.lng],{icon:icon('station')}).addTo(map).bindTooltip(s.name+' · '+s.type);L.circle([s.lat,s.lng],{radius:s.radius,color:'#34d399',weight:1,fillOpacity:.025}).addTo(map)});function bearing(a,b){let r=Math.PI/180,p=a[0]*r,q=b[0]*r,d=(b[1]-a[1])*r;return(Math.atan2(Math.sin(d)*Math.cos(q),Math.cos(p)*Math.sin(q)-Math.sin(p)*Math.cos(q)*Math.cos(d))*180/Math.PI+360)%360}function diff(a,b){return Math.abs((a-b+540)%360-180)}function dist(z){return Math.min(...[...EXISTING_STATIONS,...[...virtual].map(id=>({...CANDIDATE_ZONES.find(x=>x.id===id),radius:2000}))].map(s=>map.distance([s.lat,s.lng],[z.lat,z.lng])))}function calc(z){let v={distance:Math.min(1,dist(z)/6000),population:z.populationDensityScore/10,wind:1-diff(bearing(INDUSTRIAL_CORE,[z.lat,z.lng]),wind.direction)/180,vulnerability:(z.industrialActivityScore+z.vulnerabilityScore)/20},sum=Object.values(w).reduce((a,b)=>a+b,0)||1,parts={};Object.keys(w).forEach(k=>parts[k]=v[k]*w[k]);return{score:Math.round(Object.values(parts).reduce((a,b)=>a+b,0)/sum*100),parts}}function draw(){CANDIDATE_ZONES.forEach(z=>{if(marks[z.id])map.removeLayer(marks[z.id]);if(virtual.has(z.id))return;let s=calc(z).score;marks[z.id]=L.marker([z.lat,z.lng],{icon:icon(s>=70?'high pulse':s>=45?'medium':'low')}).addTo(map).bindTooltip(z.name+' · Data Insufficient · Priority '+s).on('click',()=>select(z.id))})}function list(){let zs=CANDIDATE_ZONES.filter(z=>!virtual.has(z.id)).sort((a,b)=>calc(b).score-calc(a).score);$('priority-list').innerHTML=zs.map((z,i)=>'<div class="zone '+(selected===z.id?'selected':'')+'" data-id="'+z.id+'"><b>'+calc(z).score+'</b><strong>'+String(i+1).padStart(2,'0')+' · '+z.name+'</strong><small>Data Insufficient · Recommended for Investigation · '+(dist(z)/1000).toFixed(1)+' km gap</small></div>').join('');document.querySelectorAll('[data-id]').forEach(e=>e.onclick=()=>select(e.dataset.id))}function kpi(){$('sensor-kpi').textContent=EXISTING_STATIONS.length+virtual.size;let p=CANDIDATE_ZONES.reduce((a,z)=>a+z.estimatedPopulation,0),c=CANDIDATE_ZONES.filter(z=>dist(z)<=2000).reduce((a,z)=>a+z.estimatedPopulation,0);$('coverage-kpi').textContent=Math.round(c/p*100)+'%'}function select(id){selected=id;let z=CANDIDATE_ZONES.find(x=>x.id===id),c=calc(z);$('inspector-empty').hidden=true;let el=$('inspector-content');el.hidden=false;el.innerHTML='<div class="detail-score">'+c.score+' / 100</div><b>Information Value / Priority Score</b><p>Data Insufficient — Recommended for Investigation</p><div class="detail-section"><b>SPATIAL CONTEXT</b><p>Nearest station: '+(dist(z)/1000).toFixed(2)+' km</p><p>Wind alignment: '+(c.parts.wind/(w.wind||1)>=.65?'Downwind':'Crosswind')+' · '+wind.direction+'° · '+wind.speed+' km/h</p><p>Land use: '+z.landUse+' · Population proxy: '+z.estimatedPopulation.toLocaleString()+'</p></div><div class="detail-section"><b>SENSITIVE LANDMARKS</b><ul>'+z.sensitiveLandmarks.map(x=>'<li>'+x+'</li>').join('')+'</ul></div><div class="detail-section"><b>SCORE BREAKDOWN</b>'+Object.entries(c.parts).map(([k,v])=>'<p>'+k+' '+Math.round(v/(w[k]||1)*100)+'%<div class="bar"><i style="width:'+Math.round(v/(w[k]||1)*100)+'%"></i></div></p>').join('')+'</div><button class="simulate" id="toggle">'+(virtual.has(id)?'Remove simulated sensor':'Simulate New Sensor Here')+'</button><p>Priority value only; no AQI inference.</p>';$('toggle').onclick=()=>toggle(id);list();draw()}function toggle(id){let z=CANDIDATE_ZONES.find(x=>x.id===id);if(virtual.has(id)){virtual.delete(id);map.removeLayer(rings[id]);map.removeLayer(marks[id])}else{virtual.add(id);marks[id]=L.marker([z.lat,z.lng],{icon:icon('virtual')}).addTo(map);rings[id]=L.circle([z.lat,z.lng],{radius:2000,color:'#22d3ee',fillOpacity:.04}).addTo(map)}kpi();draw();list();select(id)}function update(){Object.keys(w).forEach(k=>w[k]=+$('w-'+k).value);list();draw();if(selected)select(selected)}Object.keys(w).forEach(k=>$('w-'+k).oninput=update);$('reset-btn').onclick=()=>{for(let id of virtual){map.removeLayer(marks[id]);map.removeLayer(rings[id])}virtual.clear();selected=null;$('inspector-content').hidden=true;$('inspector-empty').hidden=false;kpi();draw();list()};async function live(){try{let r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=22.0630&longitude=88.1050&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh');if(!r.ok)throw 0;let x=(await r.json()).current;wind={speed:Math.round(x.wind_speed_10m),direction:Math.round(x.wind_direction_10m)};$('wind-badge').textContent='Live wind '+wind.speed+' km/h · '+wind.direction+'°'}catch{wind=fallback;$('wind-badge').textContent='Offline fallback · 14 km/h · 215° SW'}draw();list()}kpi();draw();list();live()})();
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const WIND_FALLBACK = { speed: 14, direction: 215 };
+  const weights = { distance: 35, population: 25, wind: 20, vulnerability: 20 };
+  const simulated = new Set();
+  const candidateMarkers = new Map();
+  const virtualMarkers = new Map();
+  const virtualRings = new Map();
+  let wind = { ...WIND_FALLBACK };
+  let selectedId = null;
+
+  const map = L.map('map', { zoomControl: false }).setView(MAP_CENTER, DEFAULT_ZOOM);
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+  // CARTO now watermarks unkeyed raster tiles. Keep the no-key promise by
+  // styling the openly licensed OSM raster tiles into a dark, low-contrast map.
+  const darkMap = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+    maxZoom: 19,
+    className: 'osm-dark-tiles'
+  });
+  const satellite = L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    { attribution: 'Tiles &copy; Esri', maxZoom: 19 }
+  );
+  darkMap.addTo(map);
+  L.control.layers({ 'Dark street map': darkMap, 'Esri World Imagery': satellite }, null, { position: 'topright' }).addTo(map);
+
+  function markerIcon(kind, extra = '') {
+    return L.divIcon({
+      className: '',
+      html: `<span class="marker ${kind} ${extra}"></span>`,
+      iconSize: [16, 16],
+      iconAnchor: [8, 8]
+    });
+  }
+
+  EXISTING_STATIONS.forEach((station) => {
+    L.marker([station.lat, station.lng], { icon: markerIcon('station') })
+      .addTo(map).bindTooltip(`${station.name}<br>${station.type}`);
+    L.circle([station.lat, station.lng], {
+      radius: station.radius, color: '#34d399', weight: 1, opacity: 0.45, fillOpacity: 0.025
+    }).addTo(map);
+  });
+
+  function bearing(from, to) {
+    const rad = Math.PI / 180;
+    const lat1 = from[0] * rad, lat2 = to[0] * rad, dLng = (to[1] - from[1]) * rad;
+    const y = Math.sin(dLng) * Math.cos(lat2);
+    const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+
+  function angularDifference(a, b) { return Math.abs(((a - b + 540) % 360) - 180); }
+
+  function activeStations() {
+    const virtual = [...simulated].map((id) => {
+      const zone = CANDIDATE_ZONES.find((item) => item.id === id);
+      return { ...zone, radius: 2000, type: 'Simulated sensor' };
+    });
+    return [...EXISTING_STATIONS, ...virtual];
+  }
+
+  function nearestDistance(zone) {
+    return Math.min(...activeStations().map((station) =>
+      map.distance([zone.lat, zone.lng], [station.lat, station.lng])
+    ));
+  }
+
+  function scoreDetails(zone) {
+    const gap = Math.min(1, nearestDistance(zone) / 6000);
+    const population = zone.populationDensityScore / 10;
+    // Open-Meteo reports meteorological direction FROM; reverse it to get flow TO.
+    const windTo = (wind.direction + 180) % 360;
+    const alignment = 1 - angularDifference(bearing(INDUSTRIAL_CORE, [zone.lat, zone.lng]), windTo) / 180;
+    const vulnerability = (zone.industrialActivityScore + zone.vulnerabilityScore) / 20;
+    const components = {
+      distance: gap * weights.distance,
+      population: population * weights.population,
+      wind: alignment * weights.wind,
+      vulnerability: vulnerability * weights.vulnerability
+    };
+    const totalWeight = Object.values(weights).reduce((sum, value) => sum + value, 0) || 1;
+    return {
+      score: Math.round(Object.values(components).reduce((sum, value) => sum + value, 0) / totalWeight * 100),
+      components,
+      alignment,
+      windTo
+    };
+  }
+
+  function renderMarkers() {
+    CANDIDATE_ZONES.forEach((zone) => {
+      const prior = candidateMarkers.get(zone.id);
+      if (prior) map.removeLayer(prior);
+      if (simulated.has(zone.id)) return;
+      const score = scoreDetails(zone).score;
+      const kind = score >= 70 ? 'high' : score >= 45 ? 'medium' : 'low';
+      const marker = L.marker([zone.lat, zone.lng], {
+        icon: markerIcon(kind, score >= 70 ? 'pulse' : '')
+      }).addTo(map).bindTooltip(`${zone.name}<br>Data Insufficient · Priority ${score}`);
+      marker.on('click', () => selectZone(zone.id));
+      candidateMarkers.set(zone.id, marker);
+    });
+  }
+
+  function renderPriorityList() {
+    const ranked = CANDIDATE_ZONES
+      .filter((zone) => !simulated.has(zone.id))
+      .map((zone) => ({ zone, score: scoreDetails(zone).score }))
+      .sort((a, b) => b.score - a.score);
+    $('priority-list').innerHTML = ranked.map(({ zone, score }, index) => `
+      <button class="zone ${selectedId === zone.id ? 'selected' : ''}" data-zone="${zone.id}">
+        <span class="zone-rank">${String(index + 1).padStart(2, '0')}</span>
+        <strong>${zone.name}</strong><b>${score}</b>
+        <small>Data Insufficient · Recommended for Investigation<br>${(nearestDistance(zone) / 1000).toFixed(1)} km to nearest station</small>
+      </button>`).join('') || '<p class="empty-list">All candidate zones have simulated sensors.</p>';
+    $('priority-list').querySelectorAll('[data-zone]').forEach((button) => {
+      button.addEventListener('click', () => selectZone(button.dataset.zone));
+    });
+  }
+
+  function updateCoverage() {
+    const population = CANDIDATE_ZONES.reduce((sum, zone) => sum + zone.estimatedPopulation, 0);
+    const covered = CANDIDATE_ZONES
+      .filter((zone) => nearestDistance(zone) <= 2000)
+      .reduce((sum, zone) => sum + zone.estimatedPopulation, 0);
+    $('coverage-kpi').textContent = `${Math.round(covered / population * 100)}%`;
+    $('sensor-kpi').textContent = EXISTING_STATIONS.length + simulated.size;
+  }
+
+  function selectZone(id) {
+    selectedId = id;
+    const zone = CANDIDATE_ZONES.find((item) => item.id === id);
+    const { score, components, alignment, windTo } = scoreDetails(zone);
+    $('inspector-empty').hidden = true;
+    const inspector = $('inspector-content');
+    inspector.hidden = false;
+    inspector.innerHTML = `
+      <div class="detail-header"><span class="eyebrow">ZONE INSPECTOR · CANDIDATE</span><h2>${zone.name}</h2></div>
+      <div class="detail-status">Data Insufficient — Recommended for Investigation</div>
+      <div class="detail-score"><span>${score}</span><div><small>INFORMATION VALUE</small><b>Monitoring priority / 100</b></div></div>
+      <section class="detail-section"><h3>Spatial context</h3>
+        <p><span>Nearest station</span><b>${(nearestDistance(zone) / 1000).toFixed(2)} km</b></p>
+        <p><span>Wind relation</span><b>${alignment >= 0.65 ? 'Downwind' : 'Crosswind'} · flow toward ${windTo}°</b></p>
+        <p><span>Wind speed</span><b>${wind.speed} km/h · from ${wind.direction}°</b></p>
+        <p><span>Land use</span><b>${zone.landUse}</b></p>
+        <p><span>Population proxy</span><b>${zone.estimatedPopulation.toLocaleString('en-IN')}</b></p>
+      </section>
+      <section class="detail-section"><h3>Sensitive landmarks</h3><ul>${zone.sensitiveLandmarks.map((item) => `<li>${item}</li>`).join('')}</ul></section>
+      <section class="detail-section"><h3>Score breakdown</h3>${Object.entries(components).map(([key, value]) => {
+        const normalized = Math.round(value / (weights[key] || 1) * 100);
+        const label = { distance: 'Coverage gap', population: 'Population exposure', wind: 'Downwind alignment', vulnerability: 'Land use & vulnerability' }[key];
+        return `<div class="breakdown"><div><span>${label}</span><b>${normalized}%</b></div><div class="bar"><i style="width:${normalized}%"></i></div></div>`;
+      }).join('')}</section>
+      <button class="simulate-button ${simulated.has(id) ? 'active' : ''}" id="simulate-btn">${simulated.has(id) ? 'Remove Simulated Sensor' : '＋ Simulate New Sensor Here'}</button>
+      <p class="detail-footnote">Priority score guides monitoring decisions. It does not estimate AQI or pollutant concentration.</p>`;
+    $('simulate-btn').addEventListener('click', () => toggleSensor(id));
+    renderPriorityList();
+    renderMarkers();
+  }
+
+  function toggleSensor(id) {
+    const zone = CANDIDATE_ZONES.find((item) => item.id === id);
+    if (simulated.has(id)) {
+      simulated.delete(id);
+      map.removeLayer(virtualMarkers.get(id));
+      map.removeLayer(virtualRings.get(id));
+      virtualMarkers.delete(id);
+      virtualRings.delete(id);
+    } else {
+      simulated.add(id);
+      const marker = L.marker([zone.lat, zone.lng], { icon: markerIcon('virtual') })
+        .addTo(map).bindTooltip(`Simulated sensor · ${zone.name}`);
+      const ring = L.circle([zone.lat, zone.lng], {
+        radius: 2000, color: '#22d3ee', weight: 2, opacity: 0.75, fillOpacity: 0.045
+      }).addTo(map);
+      virtualMarkers.set(id, marker);
+      virtualRings.set(id, ring);
+    }
+    updateCoverage();
+    renderPriorityList();
+    renderMarkers();
+    selectZone(id);
+  }
+
+  function updateModel() {
+    Object.keys(weights).forEach((key) => { weights[key] = Number($(`w-${key}`).value); });
+    renderPriorityList();
+    renderMarkers();
+    if (selectedId) selectZone(selectedId);
+  }
+
+  Object.keys(weights).forEach((key) => $(`w-${key}`).addEventListener('input', updateModel));
+
+  $('reset-btn').addEventListener('click', () => {
+    [...simulated].forEach((id) => {
+      map.removeLayer(virtualMarkers.get(id));
+      map.removeLayer(virtualRings.get(id));
+      virtualMarkers.delete(id);
+      virtualRings.delete(id);
+    });
+    simulated.clear();
+    selectedId = null;
+    $('inspector-content').hidden = true;
+    $('inspector-empty').hidden = false;
+    updateCoverage();
+    renderPriorityList();
+    renderMarkers();
+  });
+
+  const compass = (degrees) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(degrees / 45) % 8];
+
+  async function loadWind() {
+    try {
+      const response = await fetch('https://api.open-meteo.com/v1/forecast?latitude=22.0630&longitude=88.1050&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh');
+      if (!response.ok) throw new Error('Wind service unavailable');
+      const current = (await response.json()).current;
+      wind = { speed: Math.round(current.wind_speed_10m), direction: Math.round(current.wind_direction_10m) };
+      $('wind-badge').textContent = `Live wind ${wind.speed} km/h · ${wind.direction}° ${compass(wind.direction)}`;
+      $('wind-badge').title = 'Current conditions from Open-Meteo';
+    } catch {
+      wind = { ...WIND_FALLBACK };
+      $('wind-badge').textContent = `Offline fallback · ${wind.speed} km/h · ${wind.direction}° SW`;
+      $('wind-badge').title = 'Fallback wind values; live request unavailable';
+    }
+    renderPriorityList();
+    renderMarkers();
+    if (selectedId) selectZone(selectedId);
+  }
+
+  updateCoverage();
+  renderPriorityList();
+  renderMarkers();
+  loadWind();
+})();
+
