@@ -98,7 +98,7 @@
       const kind = score >= 70 ? 'high' : score >= 45 ? 'medium' : 'low';
       const marker = L.marker([zone.lat, zone.lng], {
         icon: markerIcon(kind, score >= 70 ? 'pulse' : '')
-      }).addTo(map).bindTooltip(`${zone.name}<br>Data Insufficient · Priority ${score}`);
+      }).addTo(map).bindTooltip(`${zone.name}<br>Unmonitored · Priority ${score}`);
       marker.on('click', () => selectZone(zone.id));
       candidateMarkers.set(zone.id, marker);
     });
@@ -113,7 +113,7 @@
       <button class="zone ${selectedId === zone.id ? 'selected' : ''}" data-zone="${zone.id}">
         <span class="zone-rank">${String(index + 1).padStart(2, '0')}</span>
         <strong>${zone.name}</strong><b>${score}</b>
-        <small>Data Insufficient · Recommended for Investigation<br>${(nearestDistance(zone) / 1000).toFixed(1)} km to nearest station</small>
+        <small>Unmonitored<br>${(nearestDistance(zone) / 1000).toFixed(1)} km to nearest station</small>
       </button>`).join('') || '<p class="empty-list">All candidate zones have simulated sensors.</p>';
     $('priority-list').querySelectorAll('[data-zone]').forEach((button) => {
       button.addEventListener('click', () => selectZone(button.dataset.zone));
@@ -138,8 +138,8 @@
     inspector.hidden = false;
     inspector.innerHTML = `
       <div class="detail-header"><span class="eyebrow">ZONE INSPECTOR · CANDIDATE</span><h2>${zone.name}</h2></div>
-      <div class="detail-status">Data Insufficient — Recommended for Investigation</div>
-      <div class="detail-score"><span>${score}</span><div><small>INFORMATION VALUE</small><b>Monitoring priority / 100</b></div></div>
+      <div class="detail-status"><span class="status-dot"></span><span>${simulated.has(id) ? 'SIMULATED SENSOR · NO OBSERVATION DATA' : 'UNMONITORED · NO AQI REPORTED'}</span></div>
+      <div class="detail-score"><span>${score}</span><div><small>INFORMATION VALUE</small><b>Monitoring priority <i>/ 100</i></b><em>Relative value of collecting data here</em></div></div>
       <section class="detail-section"><h3>Spatial context</h3>
         <p><span>Nearest station</span><b>${(nearestDistance(zone) / 1000).toFixed(2)} km</b></p>
         <p><span>Wind relation</span><b>${alignment >= 0.65 ? 'Downwind' : 'Crosswind'} · flow toward ${windTo}°</b></p>
@@ -154,7 +154,7 @@
         return `<div class="breakdown"><div><span>${label}</span><b>${normalized}%</b></div><div class="bar"><i style="width:${normalized}%"></i></div></div>`;
       }).join('')}</section>
       <button class="simulate-button ${simulated.has(id) ? 'active' : ''}" id="simulate-btn">${simulated.has(id) ? 'Remove Simulated Sensor' : '＋ Simulate New Sensor Here'}</button>
-      <p class="detail-footnote">Priority score guides monitoring decisions. It does not estimate AQI or pollutant concentration.</p>`;
+      <p class="detail-footnote">This score helps compare candidate locations for monitoring. It is not an AQI, pollution level, or exposure estimate.</p>`;
     $('simulate-btn').addEventListener('click', () => toggleSensor(id));
     renderPriorityList();
     renderMarkers();
